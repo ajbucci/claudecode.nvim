@@ -484,23 +484,54 @@ local function choose_original_window(target_win, old_file_path, is_new_file, te
       original_win = target_win,
       reused_buf = current_buf,
       in_new_tab = true,
+      will_create_original_window = false,
     }
   end
 
   if is_new_file then
     if is_empty_buffer then
-      return { decision = "reuse", original_win = target_win, reused_buf = current_buf, in_new_tab = false }
+      return {
+        decision = "reuse",
+        original_win = target_win,
+        reused_buf = current_buf,
+        in_new_tab = false,
+        will_create_original_window = false,
+      }
     else
-      return { decision = "split", original_win = target_win, reused_buf = nil, in_new_tab = false }
+      return {
+        decision = "split",
+        original_win = target_win,
+        reused_buf = nil,
+        in_new_tab = false,
+        will_create_original_window = true,
+      }
     end
   end
 
   if current_buf_path == old_file_path then
-    return { decision = "reuse", original_win = target_win, reused_buf = current_buf, in_new_tab = false }
+    return {
+      decision = "reuse",
+      original_win = target_win,
+      reused_buf = current_buf,
+      in_new_tab = false,
+      will_create_original_window = false,
+    }
   elseif is_empty_buffer then
-    return { decision = "reuse", original_win = target_win, reused_buf = current_buf, in_new_tab = false }
+    return {
+      decision = "reuse",
+      original_win = target_win,
+      reused_buf = current_buf,
+      in_new_tab = false,
+      will_create_original_window = false,
+    }
   else
-    return { decision = "split", original_win = target_win, reused_buf = nil, in_new_tab = false }
+    return {
+      decision = "split",
+      original_win = target_win,
+      reused_buf = nil,
+      in_new_tab = false,
+      will_create_original_window = true,
+    }
   end
 end
 
@@ -903,6 +934,7 @@ function M._create_diff_view_from_window(
   existing_buffer
 )
   local original_buffer_created_by_plugin = false
+  local original_window_created_by_plugin = false
 
   -- If no target window provided, create a new window in suitable location
   if not target_window then
@@ -936,8 +968,10 @@ function M._create_diff_view_from_window(
     vim.api.nvim_set_current_win(target_window)
     create_split()
     original_window = vim.api.nvim_get_current_win()
+    original_window_created_by_plugin = true
   else
     original_window = choice.original_win
+    original_window_created_by_plugin = false
   end
 
   -- For new files, prefer reusing an existing empty buffer in the chosen window
@@ -969,6 +1003,7 @@ function M._create_diff_view_from_window(
     target_window = original_window,
     original_buffer = original_buffer,
     original_buffer_created_by_plugin = original_buffer_created_by_plugin,
+    original_window_created_by_plugin = original_window_created_by_plugin,
   }
 end
 
@@ -1030,11 +1065,19 @@ function M._cleanup_diff_state(tab_name, reason)
       pcall(vim.api.nvim_win_close, diff_data.new_window, true)
     end
 
-    -- Turn off diff mode in target window if it still exists
-    if diff_data.target_window and vim.api.nvim_win_is_valid(diff_data.target_window) then
-      vim.api.nvim_win_call(diff_data.target_window, function()
-        vim.cmd("diffoff")
-      end)
+    -- Close or cleanup the original window based on whether we created it
+    if diff_data.original_window_created_by_plugin then
+      -- We created this window for the diff - close it entirely
+      if diff_data.target_window and vim.api.nvim_win_is_valid(diff_data.target_window) then
+        pcall(vim.api.nvim_win_close, diff_data.target_window, true)
+      end
+    else
+      -- We reused an existing window - just turn off diff mode
+      if diff_data.target_window and vim.api.nvim_win_is_valid(diff_data.target_window) then
+        vim.api.nvim_win_call(diff_data.target_window, function()
+          vim.cmd("diffoff")
+        end)
+      end
     end
 
     -- After closing the diff in the same tab, restore terminal width if visible
@@ -1207,6 +1250,7 @@ function M._setup_blocking_diff(params, resolution_callback)
       target_window = diff_info.target_window,
       original_buffer = diff_info.original_buffer,
       original_buffer_created_by_plugin = diff_info.original_buffer_created_by_plugin,
+      original_window_created_by_plugin = diff_info.original_window_created_by_plugin,
       original_cursor_pos = original_cursor_pos,
       original_tab_number = original_tab_number,
       created_new_tab = created_new_tab,
@@ -1438,9 +1482,12 @@ return M
 ---@field new_window NvimWin
 ---@field target_window NvimWin
 ---@field original_buffer NvimBuf
+---@field original_buffer_created_by_plugin boolean
+---@field original_window_created_by_plugin boolean
 
 ---@class DiffWindowChoice
 ---@field decision DiffWindowDecision
 ---@field original_win NvimWin
 ---@field reused_buf NvimBuf|nil
 ---@field in_new_tab boolean
+---@field will_create_original_window boolean Whether a new window will be created for the original file
