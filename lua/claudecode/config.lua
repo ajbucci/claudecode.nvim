@@ -26,6 +26,7 @@ M.defaults = {
     keep_terminal_focus = false, -- If true, moves focus back to terminal after diff opens
     hide_terminal_in_new_tab = false, -- If true and opening in a new tab, do not show Claude terminal there
     on_new_file_reject = "keep_empty", -- "keep_empty" leaves an empty buffer; "close_window" closes the placeholder split
+    reuse_window_for_diffs = false, -- If true, always overlay windows; if false, always create splits to the side
   },
   models = {
     { name = "Claude Opus 4.1 (Latest)", value = "opus" },
@@ -139,6 +140,12 @@ function M.validate(config)
           config.diff_opts.on_new_file_reject == "keep_empty" or config.diff_opts.on_new_file_reject == "close_window"
         ),
       "diff_opts.on_new_file_reject must be 'keep_empty' or 'close_window'"
+    )
+  end
+  if config.diff_opts.reuse_window_for_diffs ~= nil then
+    assert(
+      type(config.diff_opts.reuse_window_for_diffs) == "boolean",
+      "diff_opts.reuse_window_for_diffs must be a boolean"
     )
   end
 

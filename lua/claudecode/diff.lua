@@ -478,6 +478,12 @@ local function choose_original_window(target_win, old_file_path, is_new_file, te
   local current_buf_path = vim.api.nvim_buf_get_name(current_buf)
   local is_empty_buffer = current_buf_path == "" and vim.api.nvim_buf_get_option(current_buf, "modified") == false
 
+  -- Check user preference: true = always overlay, false = always split to side
+  local should_reuse_window = false
+  if config and config.diff_opts and config.diff_opts.reuse_window_for_diffs ~= nil then
+    should_reuse_window = config.diff_opts.reuse_window_for_diffs
+  end
+
   if in_new_tab then
     return {
       decision = "reuse",
@@ -498,23 +504,25 @@ local function choose_original_window(target_win, old_file_path, is_new_file, te
         will_create_original_window = false,
       }
     else
+      -- For new files with non-empty window: respect user preference
       return {
-        decision = "split",
+        decision = should_reuse_window and "reuse" or "split",
         original_win = target_win,
         reused_buf = nil,
         in_new_tab = false,
-        will_create_original_window = true,
+        will_create_original_window = not should_reuse_window,
       }
     end
   end
 
   if current_buf_path == old_file_path then
+    -- Window already shows the file: respect user preference
     return {
-      decision = "reuse",
+      decision = should_reuse_window and "reuse" or "split",
       original_win = target_win,
-      reused_buf = current_buf,
+      reused_buf = should_reuse_window and current_buf or nil,
       in_new_tab = false,
-      will_create_original_window = false,
+      will_create_original_window = not should_reuse_window,
     }
   elseif is_empty_buffer then
     return {
@@ -525,12 +533,13 @@ local function choose_original_window(target_win, old_file_path, is_new_file, te
       will_create_original_window = false,
     }
   else
+    -- Window shows different file: respect user preference
     return {
-      decision = "split",
+      decision = should_reuse_window and "reuse" or "split",
       original_win = target_win,
       reused_buf = nil,
       in_new_tab = false,
-      will_create_original_window = true,
+      will_create_original_window = not should_reuse_window,
     }
   end
 end
@@ -541,6 +550,7 @@ end
 ---@param is_new_file boolean
 ---@param existing_buffer NvimBuf|nil
 ---@return NvimBuf original_buf
+---@return boolean buffer_was_preexisting Whether the buffer existed before this function
 local function load_original_buffer(original_win, old_file_path, is_new_file, existing_buffer)
   if is_new_file then
     local empty_buffer = vim.api.nvim_create_buf(false, true)
@@ -566,17 +576,18 @@ local function load_original_buffer(original_win, old_file_path, is_new_file, ex
     end
 
     vim.api.nvim_win_set_buf(original_win, empty_buffer)
-    return empty_buffer
+    return empty_buffer, false -- Buffer created just now, not pre-existing
   end
 
   if existing_buffer and vim.api.nvim_buf_is_valid(existing_buffer) then
     vim.api.nvim_win_set_buf(original_win, existing_buffer)
-    return existing_buffer
+    return existing_buffer, true -- Buffer existed before
   end
 
+  -- Buffer doesn't exist yet - need to create it by loading the file
   vim.api.nvim_set_current_win(original_win)
   vim.cmd("edit " .. vim.fn.fnameescape(old_file_path))
-  return vim.api.nvim_win_get_buf(original_win)
+  return vim.api.nvim_win_get_buf(original_win), false -- Buffer created just now
 end
 
 ---Create the proposed side split, set diff, filetype, context, and terminal focus/width
@@ -976,15 +987,22 @@ function M._create_diff_view_from_window(
 
   -- For new files, prefer reusing an existing empty buffer in the chosen window
   local original_buffer
+  local original_buffer_was_preexisting
   if is_new_file and choice.reused_buf and vim.api.nvim_buf_is_valid(choice.reused_buf) then
     original_buffer = choice.reused_buf
     original_buffer_created_by_plugin = false
+    original_buffer_was_preexisting = false
   else
     if is_new_file then
       original_buffer_created_by_plugin = true
     end
     -- Load the original-side buffer into the chosen window
-    original_buffer = load_original_buffer(original_window, old_file_path, is_new_file, existing_buffer)
+    original_buffer, original_buffer_was_preexisting =
+      load_original_buffer(original_window, old_file_path, is_new_file, existing_buffer)
+    -- If we had to create the buffer for the diff, mark it for cleanup
+    if not original_buffer_was_preexisting and not is_new_file then
+      original_buffer_created_by_plugin = true
+    end
   end
 
   -- Set up the proposed buffer and finalize the diff layout
@@ -1097,10 +1115,9 @@ function M._cleanup_diff_state(tab_name, reason)
     pcall(vim.api.nvim_buf_delete, diff_data.new_buffer, { force = true })
   end
 
-  -- Clean up the original buffer only if it was created by the plugin for a new file
+  -- Clean up the original buffer only if it was created by the plugin (not pre-existing)
   if
-    diff_data.is_new_file
-    and diff_data.original_buffer
+    diff_data.original_buffer
     and vim.api.nvim_buf_is_valid(diff_data.original_buffer)
     and diff_data.original_buffer_created_by_plugin
   then
@@ -1179,7 +1196,13 @@ function M._setup_blocking_diff(params, resolution_callback)
           end
         end
 
-        if existing_buffer then
+        -- Check user preference for searching windows displaying the file buffer
+        local should_reuse_window = true
+        if config and config.diff_opts and config.diff_opts.reuse_window_for_diffs ~= nil then
+          should_reuse_window = config.diff_opts.reuse_window_for_diffs
+        end
+
+        if existing_buffer and should_reuse_window then
           for _, win in ipairs(vim.api.nvim_list_wins()) do
             if vim.api.nvim_win_get_buf(win) == existing_buffer then
               target_window = win
