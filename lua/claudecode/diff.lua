@@ -946,6 +946,7 @@ function M._create_diff_view_from_window(
 )
   local original_buffer_created_by_plugin = false
   local original_window_created_by_plugin = false
+  local previous_buffer_in_window = nil
 
   -- If no target window provided, create a new window in suitable location
   if not target_window then
@@ -983,6 +984,10 @@ function M._create_diff_view_from_window(
   else
     original_window = choice.original_win
     original_window_created_by_plugin = false
+    -- When reusing an existing window, save its current buffer so we can restore it on reject
+    if vim.api.nvim_win_is_valid(original_window) then
+      previous_buffer_in_window = vim.api.nvim_win_get_buf(original_window)
+    end
   end
 
   -- For new files, prefer reusing an existing empty buffer in the chosen window
@@ -1022,6 +1027,7 @@ function M._create_diff_view_from_window(
     original_buffer = original_buffer,
     original_buffer_created_by_plugin = original_buffer_created_by_plugin,
     original_window_created_by_plugin = original_window_created_by_plugin,
+    previous_buffer_in_window = previous_buffer_in_window,
   }
 end
 
@@ -1090,8 +1096,13 @@ function M._cleanup_diff_state(tab_name, reason)
         pcall(vim.api.nvim_win_close, diff_data.target_window, true)
       end
     else
-      -- We reused an existing window - just turn off diff mode
+      -- We reused an existing window - restore its previous buffer and turn off diff mode
       if diff_data.target_window and vim.api.nvim_win_is_valid(diff_data.target_window) then
+        -- Restore the buffer that was in the window before the diff
+        if diff_data.previous_buffer_in_window and vim.api.nvim_buf_is_valid(diff_data.previous_buffer_in_window) then
+          pcall(vim.api.nvim_win_set_buf, diff_data.target_window, diff_data.previous_buffer_in_window)
+        end
+        -- Turn off diff mode
         vim.api.nvim_win_call(diff_data.target_window, function()
           vim.cmd("diffoff")
         end)
@@ -1274,6 +1285,7 @@ function M._setup_blocking_diff(params, resolution_callback)
       original_buffer = diff_info.original_buffer,
       original_buffer_created_by_plugin = diff_info.original_buffer_created_by_plugin,
       original_window_created_by_plugin = diff_info.original_window_created_by_plugin,
+      previous_buffer_in_window = diff_info.previous_buffer_in_window,
       original_cursor_pos = original_cursor_pos,
       original_tab_number = original_tab_number,
       created_new_tab = created_new_tab,
@@ -1507,6 +1519,7 @@ return M
 ---@field original_buffer NvimBuf
 ---@field original_buffer_created_by_plugin boolean
 ---@field original_window_created_by_plugin boolean
+---@field previous_buffer_in_window NvimBuf|nil Buffer that was in the window before we reused it
 
 ---@class DiffWindowChoice
 ---@field decision DiffWindowDecision
