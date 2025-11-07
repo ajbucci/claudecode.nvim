@@ -32,7 +32,7 @@ M.defaults = {
     { name = "Claude Opus 4.1 (Latest)", value = "opus" },
     { name = "Claude Sonnet 4.5 (Latest)", value = "sonnet" },
     { name = "Opusplan: Claude Opus 4.1 (Latest) + Sonnet 4.5 (Latest)", value = "opusplan" },
-    { name = "Claude Haiku 3.5 (Latest)", value = "haiku" },
+    { name = "Claude Haiku 4.5 (Latest)", value = "haiku" },
   },
   terminal = nil, -- Will be lazy-loaded to avoid circular dependency
 }
@@ -212,12 +212,12 @@ function M.apply(user_config)
   -- Backward compatibility: map legacy diff options to new fields if provided
   if config.diff_opts then
     local d = config.diff_opts
-    -- Map vertical_split -> layout (only if layout not explicitly set)
-    if d.layout == nil and type(d.vertical_split) == "boolean" then
+    -- Map vertical_split -> layout (legacy option takes precedence)
+    if type(d.vertical_split) == "boolean" then
       d.layout = d.vertical_split and "vertical" or "horizontal"
     end
-    -- Map open_in_current_tab -> open_in_new_tab (invert; only if not explicitly set)
-    if d.open_in_new_tab == nil and type(d.open_in_current_tab) == "boolean" then
+    -- Map open_in_current_tab -> open_in_new_tab (legacy option takes precedence)
+    if type(d.open_in_current_tab) == "boolean" then
       d.open_in_new_tab = not d.open_in_current_tab
     end
   end
